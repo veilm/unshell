@@ -2,6 +2,8 @@
 
 a minimal shell. concise syntax, very little bloat while staying extensible
 
+intended for humans for your occasional manual shell usage, not agents. although agents can easily configure it for you
+
 ## tour: how unshell differs from POSIX shells
 
 - tab-indented or brace-delimited control blocks (`if`/`elif`/`else`/`for`/`foreach`)
