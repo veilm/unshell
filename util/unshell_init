@@ -30,12 +30,13 @@ function panic
 	echo $msg out>err
 	exit 1
 
-# default handler for ~, *, {}
+# default handler for ~, *, ?, {}
 handler=/usr/local/bin/ush-expansion-handler
 if [ -f $handler ]
 	set expansions.characters "~" on
 	set expansions.characters "{" on
 	set expansions.characters "*" on
+	set expansions.characters "?" on
 	set expansions.handler $handler
 
 completion_handler=/usr/local/bin/ush-completion-handler
