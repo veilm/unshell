@@ -229,6 +229,21 @@ fn ctl(pid: &str, verb: &str, text: &str) -> std::process::Output {
         .expect("failed to run ush --ctl")
 }
 
+/// `ctl`, retrying while the shell is still finishing its previous command.
+fn ctl_when_idle(pid: &str, verb: &str, text: &str) -> std::process::Output {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let out = ctl(pid, verb, text);
+        if out.status.success()
+            || !String::from_utf8_lossy(&out.stderr).contains("busy")
+            || Instant::now() > deadline
+        {
+            return out;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
 fn wait_for_pane(socket: &str, want: &str) -> String {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
@@ -240,10 +255,11 @@ fn wait_for_pane(socket: &str, want: &str) -> String {
     }
 }
 
-/// Drives a real interactive ush in a private tmux server: the control socket
-/// (`ush --ctl`) and the tmux desktop-variable refresh. Skipped without tmux.
+/// Drives a real interactive ush in a private tmux server (tmux only provides
+/// the terminal): the control socket (`ush --ctl`) and the
+/// `unshell_after_command_input` hook it goes through. Skipped without tmux.
 #[test]
-fn ctl_socket_and_tmux_env_refresh() {
+fn ctl_socket_and_after_command_hook() {
     if Command::new("tmux").arg("-V").output().is_err() {
         eprintln!("tmux not found; skipping");
         return;
@@ -254,10 +270,18 @@ fn ctl_socket_and_tmux_env_refresh() {
         .as_nanos();
     let socket = format!("ush-ctl-test-{nanos}");
     let hist = std::env::temp_dir().join(format!("ush-ctl-test-hist-{nanos}"));
+    // The hook exports the accepted line before it runs.
+    let rc = std::env::temp_dir().join(format!("ush-ctl-test-rc-{nanos}"));
+    fs::write(
+        &rc,
+        "def unshell_after_command_input\n\texport HOOK_LINE=$1\n",
+    )
+    .unwrap();
     let shell = format!(
-        "env USH_HISTFILE={} WAYLAND_DISPLAY=stale-0 {} --norc",
+        "env USH_HISTFILE={} {} --rc {}",
         hist.display(),
-        env!("CARGO_BIN_EXE_ush")
+        env!("CARGO_BIN_EXE_ush"),
+        rc.display()
     );
     tmux(
         &socket,
@@ -280,34 +304,23 @@ fn ctl_socket_and_tmux_env_refresh() {
         let screen = wait_for_pane(&socket, "unshell> echo edited-line");
         assert!(screen.contains("unshell> echo edited-line"), "{screen}");
 
-        // run replaces the half-typed line and submits it, picking up the
-        // desktop variable tmux now has.
-        // Session level: tmux's default update-environment already copied
-        // this test's WAYLAND_DISPLAY into the session, which beats -g.
-        let session = tmux(&socket, &["display-message", "-p", "#{session_id}"]).unwrap();
-        tmux(
-            &socket,
-            &[
-                "set-environment",
-                "-t",
-                session.trim(),
-                "WAYLAND_DISPLAY",
-                "fresh-1",
-            ],
-        )
-        .unwrap();
-        let out = ctl(pid, "run", "echo wl=$WAYLAND_DISPLAY");
+        // run replaces the half-typed line and submits it; the hook runs
+        // first, in the shell itself, so its export reaches the command.
+        let out = ctl(pid, "run", "sh -c 'echo hook=$HOOK_LINE'");
         assert!(
             out.status.success(),
             "{}",
             String::from_utf8_lossy(&out.stderr)
         );
-        let screen = wait_for_pane(&socket, "wl=fresh-1");
-        assert!(screen.contains("\nwl=fresh-1"), "{screen}");
+        let screen = wait_for_pane(&socket, "hook=sh -c");
+        assert!(
+            screen.contains("\nhook=sh -c 'echo hook=$HOOK_LINE'"),
+            "{screen}"
+        );
         assert!(!screen.contains("edited-line\n"), "{screen}");
 
         // While a command runs, requests are refused rather than queued.
-        let out = ctl(pid, "run", "sleep 1");
+        let out = ctl_when_idle(pid, "run", "sleep 1");
         assert!(out.status.success());
         wait_for_pane(&socket, "sleep 1");
         thread::sleep(Duration::from_millis(200));
@@ -324,7 +337,7 @@ fn ctl_socket_and_tmux_env_refresh() {
             .join("ush")
             .join(format!("{pid}.sock"));
         assert!(sock.exists(), "{}", sock.display());
-        assert!(ctl(pid, "run", "exit").status.success());
+        assert!(ctl_when_idle(pid, "run", "exit").status.success());
         let deadline = Instant::now() + Duration::from_secs(5);
         while sock.exists() && Instant::now() < deadline {
             thread::sleep(Duration::from_millis(50));
@@ -336,6 +349,7 @@ fn ctl_socket_and_tmux_env_refresh() {
         let _ = fs::remove_file(path.trim());
     }
     let _ = fs::remove_file(&hist);
+    let _ = fs::remove_file(&rc);
     if let Err(err) = result {
         std::panic::resume_unwind(err);
     }

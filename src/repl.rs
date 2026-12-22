@@ -2106,7 +2106,6 @@ pub fn run_repl(state: &mut ShellState) {
         }
     };
     attach_ctl(&mut rl);
-    let mut tmux_env = crate::tmux_env::TmuxEnvRefresher::default();
 
     loop {
         let next_history_path = resolve_history_path(state);
@@ -2158,7 +2157,6 @@ pub fn run_repl(state: &mut ShellState) {
         };
         match rl.readline(&prompt) {
             Ok(line) => {
-                tmux_env.refresh(state);
                 if !line.trim().is_empty() {
                     let _ = rl.add_history_entry(line.as_str());
                     if let Some(path) = history_path.as_ref() {

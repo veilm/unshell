@@ -447,7 +447,15 @@ USH_COMP_CWORD=2
 ```
 - If that handler prints `["src/main.rs","src/repl.rs","tests/integration.rs"]`, unshell filters by the `sr` fragment and shows the remaining matches in the usual completion UI.
 - **V1 exclusions:** handler-specific fixed args, shell-function completers, static in-config candidate lists, fallback/merge modes with file completion, alias-aware matching, and prefix/longest-prefix rule resolution.
-- If a function named `unshell_after_command_input` is defined, the REPL invokes it after history is updated and before the command executes, passing the raw line as `$1`.
+- **Pre-command hook.** If a function named `unshell_after_command_input` is defined, the REPL invokes it after history is updated and before the command executes, passing the raw line as `$1`. This is the extension point for per-command behavior; the shell itself knows nothing about terminals, multiplexers, or desktops.
+  - It runs in the shell process (not a subshell), so `export`, `cd`, variables, and `eval` inside it change the state the command then runs with.
+  - It runs for every non-empty accepted line, including lines submitted with `ush --ctl PID run`; empty lines skip it.
+  - Its status is discarded (`$?` keeps the previous command's status); errors are printed and the line still runs; `exit` in the hook ends the REPL.
+  - Example: keep a long-lived shell's environment in sync with something external. A helper prints `export NAME='value'` lines for values that changed and the hook evaluates them:
+```bash
+def unshell_after_command_input
+	eval [my-env-sync]
+```
 - `refresh-repl` re-execs into a new `ush` binary, preserving shell state (vars, aliases, functions, repl settings, in-memory history) without re-sourcing startup files.
 - If the running executable has been replaced/removed (e.g., after `install.sh`), the REPL auto-refreshes before rendering the next prompt and prints a one-line notice.
 - If a command is submitted while the old executable is waiting for input, capture and pipeline workers use the replacement executable so the command can finish before the REPL refreshes.
@@ -462,11 +470,6 @@ ush --ctl 4242 run 'git status'        # replace it and submit it as if Enter wa
   - `run` lines go through the normal accept path (history, `unshell_after_command_input`).
   - The socket is removed when the REPL exits; sockets of dead shells are removed when another REPL starts. `refresh-repl` rebinds the same path.
   - Implemented with a small patch to the vendored Rustyline (`ExternalPrinter::set_line`, delivered through the external-printer pipe).
-- **tmux desktop-variable refresh.** When the REPL runs with `$TMUX` set, accepting a line first syncs `DISPLAY`, `WAYLAND_DISPLAY`, `HYPRLAND_INSTANCE_SIGNATURE`, `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`, `XDG_SESSION_ID`, `XDG_SESSION_TYPE`, and `XDG_CURRENT_DESKTOP` from tmux, so long-lived shells recover after a compositor restart.
-  - Values are what a new pane would get: `tmux show-environment -g` overlaid with the pane's session environment (session values win, `-NAME` removes).
-  - Only non-empty tmux values that differ are applied (process environment, plus the shell variable if one is set). Variables tmux lacks or has empty are left alone, never unset.
-  - At most one query per second, one tmux call (~3ms) on a helper thread; if tmux does not answer within 200ms the command runs without it. Without `$TMUX` nothing happens.
-
 - **Current implementation:**
   - `repl.mode`, `repl.bracketed_paste`, `repl.completion.mode`, `repl.prompt.command`, `repl.history.file`, and `repl.bind` update the Rustyline session.
   - `repl.completion.mode` accepts `fzf`, `list`, or `off`.
@@ -505,5 +508,5 @@ ush --restore /tmp/ush-state  # internal: restore repl state without sourcing rc
 ## Ambiguities / Open Questions
 - **Else/loop semantics:** What syntax/behavior should `else`, `elif`, `for`, and `foreach` follow (indentation vs braces priorities, variable scoping, etc.)?
 - **Control socket scope:** should `--ctl` grow more verbs (read the current line, insert at cursor, query busy/idle state), and should requests be allowed while a command runs (e.g. queued for the next prompt)?
-- **tmux refresh list:** the mirrored variable list is fixed; should it be configurable (e.g. `set repl.tmux_env ...`), and should a variable tmux has explicitly removed be unset in the shell?
+- **Hook naming:** hooks are functions with fixed names (`unshell_after_command_input`); should they move to `set` keys (e.g. `set repl.hook.command FUNC`) like `expansions.handler`, and is a before-prompt hook needed as well?
 - **REPL completion testing:** Do we want a harness for automated REPL completion behavior (fzf/list modes), or accept unit-level coverage only?

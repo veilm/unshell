@@ -15,7 +15,6 @@ mod parser;
 mod repl;
 mod state;
 mod term;
-mod tmux_env;
 mod workers;
 
 use crate::expand::{

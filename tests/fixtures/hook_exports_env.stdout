@@ -1,0 +1,3 @@
+plain
+it's $HOME [x]
+child: plain / it's $HOME [x]

@@ -1,0 +1,14 @@
+# The REPL runs unshell_after_command_input in the shell itself before each
+# accepted line, so a hook can update the environment that the command sees.
+# Here a helper prints export lines and the hook evals them.
+def env_lines
+	printf "%s\n" "export HOOK_A='plain'" 'export HOOK_B='"'it'"'"'"'"'"'"'s "'$HOME [x]'"'"
+
+def unshell_after_command_input
+	eval [env_lines]
+	eval ""
+
+unshell_after_command_input "echo hi"
+echo $HOOK_A
+echo $HOOK_B
+sh -c 'echo "child: $HOOK_A / $HOOK_B"'

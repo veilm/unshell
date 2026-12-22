@@ -29,10 +29,6 @@ Resolution order:
 - `ush --ctl PID set-line TEXT` replaces the line being edited; `ush --ctl PID run TEXT` also submits it.
 - Requests fail with `shell is busy` unless that shell is at its prompt. See `docs/spec.md`.
 
-## tmux Environment Refresh
-
-- Inside tmux, accepting a line first refreshes the desktop session variables (`WAYLAND_DISPLAY`, `HYPRLAND_INSTANCE_SIGNATURE`, ...) from tmux's environment, at most once per second. See `docs/spec.md`.
-
 ## Startup Sourcing
 
 - Startup sourcing applies to both REPL and script runs.
@@ -155,6 +151,8 @@ complete remove git diff
 
 - If a function named `unshell_after_command_input` is defined, the REPL calls it after history is updated and before the command executes.
 - The raw input line is passed as `$1`.
+- It runs in the shell itself, so `export` (or `eval` of generated `export` lines) changes the environment the command runs with.
+- Lines submitted with `ush --ctl PID run` go through it too; empty lines do not.
 
 ## Key Names
 
