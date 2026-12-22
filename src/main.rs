@@ -8,12 +8,14 @@ use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 
+mod ctl;
 mod expand;
 mod parser;
 #[cfg(feature = "repl")]
 mod repl;
 mod state;
 mod term;
+mod tmux_env;
 mod workers;
 
 use crate::expand::{
@@ -68,6 +70,9 @@ fn main() {
     let args: Vec<String> = env::args().collect();
     reset_signal_handlers();
 
+    if args.len() > 1 && args[1] == "--ctl" {
+        std::process::exit(ctl::run_ctl_client(&args[2..]));
+    }
     if args.len() > 1 && args[1] == "--foreach-worker" {
         if let Err(err) = run_foreach_worker(&args[2..]) {
             eprintln!("unshell: {err}");

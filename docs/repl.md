@@ -23,6 +23,16 @@ Resolution order:
 - The REPL appends new entries to the history file so multiple sessions can share the same file without clobbering each other's updates.
 - A REPL refresh carries its in-memory history into the new process. If the history file has been removed (for example, by temporary-file cleanup), the refreshed session can still navigate its earlier commands.
 
+## Control Socket
+
+- Each interactive REPL listens on `$XDG_RUNTIME_DIR/ush/PID.sock`.
+- `ush --ctl PID set-line TEXT` replaces the line being edited; `ush --ctl PID run TEXT` also submits it.
+- Requests fail with `shell is busy` unless that shell is at its prompt. See `docs/spec.md`.
+
+## tmux Environment Refresh
+
+- Inside tmux, accepting a line first refreshes the desktop session variables (`WAYLAND_DISPLAY`, `HYPRLAND_INSTANCE_SIGNATURE`, ...) from tmux's environment, at most once per second. See `docs/spec.md`.
+
 ## Startup Sourcing
 
 - Startup sourcing applies to both REPL and script runs.

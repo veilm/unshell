@@ -69,6 +69,8 @@ pub use crate::layout::GraphemeClusterMode;
 use crate::layout::Unit;
 pub use crate::prompt::Prompt;
 pub use crate::tty::ExternalPrinter;
+#[cfg(all(unix, not(target_arch = "wasm32"), not(test)))]
+pub use crate::tty::PosixExternalPrinter;
 pub use crate::undo::Changeset;
 use crate::validate::Validator;
 

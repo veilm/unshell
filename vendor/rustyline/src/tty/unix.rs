@@ -190,10 +190,18 @@ impl TtyIn {
     }
 }
 
+/// Message sent from an `ExternalPrinter` to the line editor.
+#[derive(Debug)]
+enum ExternalMsg {
+    Print(String),
+    /// unshell patch: replace the edit buffer, optionally accepting it.
+    Line(String, bool),
+}
+
 // (native receiver with a selectable file descriptor, actual message receiver)
-type PipeReader = Arc<Mutex<(File, mpsc::Receiver<String>)>>;
+type PipeReader = Arc<Mutex<(File, mpsc::Receiver<ExternalMsg>)>>;
 // (native sender, actual message sender)
-type PipeWriter = (Arc<Mutex<File>>, SyncSender<String>);
+type PipeWriter = (Arc<Mutex<File>>, SyncSender<ExternalMsg>);
 
 /// Console input reader
 pub struct PosixRawReader {
@@ -802,8 +810,12 @@ impl PosixRawReader {
                 let mut guard = pipe_reader.lock().unwrap();
                 let mut buf = [0; 1];
                 guard.0.read_exact(&mut buf)?;
-                if let Ok(msg) = guard.1.try_recv() {
-                    return Ok(Event::ExternalPrint(msg));
+                match guard.1.try_recv() {
+                    Ok(ExternalMsg::Print(msg)) => return Ok(Event::ExternalPrint(msg)),
+                    Ok(ExternalMsg::Line(text, accept)) => {
+                        return Ok(Event::ExternalLine(text, accept));
+                    }
+                    Err(_) => {}
                 }
             }
         }
@@ -1552,6 +1564,7 @@ impl Drop for PosixTerminal {
     }
 }
 
+/// Sends prints (and, unshell patch, line edits) to a running `readline`.
 #[derive(Debug)]
 pub struct ExternalPrinter {
     writer: PipeWriter,
@@ -1567,13 +1580,43 @@ impl super::ExternalPrinter for ExternalPrinter {
         } else if let Ok(mut writer) = self.writer.0.lock() {
             self.writer
                 .1
-                .send(msg)
+                .send(ExternalMsg::Print(msg))
                 .map_err(|_| io::Error::from(ErrorKind::Other))?; // FIXME
             writer.write_all(b"m")?;
             writer.flush()?;
         } else {
             return Err(io::Error::from(ErrorKind::Other).into()); // FIXME
         }
+        Ok(())
+    }
+}
+
+impl ExternalPrinter {
+    /// unshell patch: whether a `readline` call is currently editing a line.
+    pub fn is_reading(&self) -> bool {
+        self.raw_mode.load(Ordering::SeqCst)
+    }
+
+    /// unshell patch: replace the line being edited with `text` (cursor at
+    /// the end, vi insert mode) and, if `accept`, submit it as if Enter was
+    /// pressed. Fails instead of queueing when no line is being edited or a
+    /// previous request is still pending, so a request can never land on a
+    /// later prompt.
+    pub fn set_line(&mut self, text: String, accept: bool) -> Result<()> {
+        if !self.is_reading() {
+            return Err(io::Error::new(ErrorKind::WouldBlock, "not reading a line").into());
+        }
+        let mut writer = self
+            .writer
+            .0
+            .lock()
+            .map_err(|_| io::Error::from(ErrorKind::Other))?;
+        self.writer
+            .1
+            .try_send(ExternalMsg::Line(text, accept))
+            .map_err(|_| io::Error::new(ErrorKind::WouldBlock, "previous request pending"))?;
+        writer.write_all(b"m")?;
+        writer.flush()?;
         Ok(())
     }
 }

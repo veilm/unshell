@@ -359,6 +359,8 @@ pub struct InputState<'b> {
     num_args: i16,
     last_cmd: Cmd,                        // vi only
     last_char_search: Option<CharSearch>, // vi only
+    // unshell patch: an external line request asked to accept after replacing
+    pending_accept: bool,
 }
 
 /// Provide indirect mutation to user input.
@@ -414,6 +416,7 @@ impl<'b> InputState<'b> {
             num_args: 0,
             last_cmd: Cmd::Noop,
             last_char_search: None,
+            pending_accept: false,
         }
     }
 
@@ -436,6 +439,10 @@ impl<'b> InputState<'b> {
         ignore_external_print: bool,
     ) -> Result<Cmd> {
         let single_esc_abort = self.single_esc_abort(single_esc_abort);
+        if self.pending_accept {
+            self.pending_accept = false;
+            return Ok(Cmd::AcceptLine);
+        }
         let key;
         if ignore_external_print {
             key = rdr.next_key(single_esc_abort)?;
@@ -449,6 +456,14 @@ impl<'b> InputState<'b> {
                     }
                     tty::Event::ExternalPrint(msg) => {
                         wrt.external_print(msg)?;
+                    }
+                    tty::Event::ExternalLine(text, accept) => {
+                        self.num_args = 0;
+                        if self.mode == EditMode::Vi {
+                            self.input_mode = InputMode::Insert;
+                        }
+                        self.pending_accept = accept;
+                        return Ok(Cmd::Replace(Movement::WholeBuffer, Some(text)));
                     }
                     #[cfg(target_os = "macos")]
                     _ => {}

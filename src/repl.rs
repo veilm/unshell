@@ -1,7 +1,7 @@
 use std::borrow::Cow::{self, Borrowed, Owned};
 use std::collections::HashSet;
 use std::env;
-use std::io::Write;
+use std::io::{IsTerminal, Write};
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -2089,6 +2089,25 @@ pub fn run_repl(state: &mut ShellState) {
     let restored_history = state.repl_history.take();
     load_history_with_fallback(&mut rl, history_path.as_ref(), restored_history.as_deref());
 
+    // `ush --ctl PID set-line|run TEXT` edits this prompt (see ctl.rs).
+    let ctl_server = if std::io::stdin().is_terminal() {
+        crate::ctl::CtlServer::start()
+            .map_err(|err| eprintln!("unshell: control socket disabled: {err}"))
+            .ok()
+    } else {
+        None
+    };
+    let attach_ctl = |rl: &mut Editor<ReplHelper, DefaultHistory>| {
+        if let Some(server) = ctl_server.as_ref() {
+            let printer = rl.create_external_printer().ok();
+            if let Ok(mut sink) = server.sink.lock() {
+                *sink = printer;
+            }
+        }
+    };
+    attach_ctl(&mut rl);
+    let mut tmux_env = crate::tmux_env::TmuxEnvRefresher::default();
+
     loop {
         let next_history_path = resolve_history_path(state);
         if let Some(helper) = rl.helper_mut() {
@@ -2117,6 +2136,7 @@ pub fn run_repl(state: &mut ShellState) {
                         helper.update_completion_snapshot(collect_completion_snapshot(state));
                     }
                     rl = next;
+                    attach_ctl(&mut rl);
                     history_path = next_history_path;
                 }
                 Err(err) => {
@@ -2138,6 +2158,7 @@ pub fn run_repl(state: &mut ShellState) {
         };
         match rl.readline(&prompt) {
             Ok(line) => {
+                tmux_env.refresh(state);
                 if !line.trim().is_empty() {
                     let _ = rl.add_history_entry(line.as_str());
                     if let Some(path) = history_path.as_ref() {

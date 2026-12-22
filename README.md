@@ -124,6 +124,8 @@ ush path/to/script  # run a script file line-by-line
 ush -c "cmd" [args...]  # run a command string
 ush --norc          # skip startup files
 ush --rc path       # source only this init file
+ush --ctl PID set-line TEXT  # replace the edit line of interactive ush PID
+ush --ctl PID run TEXT       # same, then submit it
 ```
 
 ## support

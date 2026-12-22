@@ -20,6 +20,9 @@ pub trait RawMode: Sized {
 pub enum Event {
     KeyPress(KeyEvent),
     ExternalPrint(String),
+    /// Replace the edit buffer from another thread (unshell patch); `true`
+    /// also accepts the line.
+    ExternalLine(String, bool),
     #[cfg(target_os = "macos")]
     Timeout(bool),
 }
@@ -239,6 +242,9 @@ pub use self::windows::*;
 mod unix;
 #[cfg(all(unix, not(target_arch = "wasm32"), not(test)))]
 pub use self::unix::*;
+/// unshell patch: name the concrete printer so callers can store it.
+#[cfg(all(unix, not(target_arch = "wasm32"), not(test)))]
+pub use self::unix::ExternalPrinter as PosixExternalPrinter;
 
 #[cfg(any(test, target_arch = "wasm32"))]
 mod test;
