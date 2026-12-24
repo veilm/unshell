@@ -255,6 +255,54 @@ fn wait_for_pane(socket: &str, want: &str) -> String {
     }
 }
 
+/// Pasted text arrives in one read, so all but its first character sits in the
+/// line editor's own buffer, where `select` on the terminal can't see it. The
+/// whole paste must still show at once, not on the next key press.
+#[test]
+fn paste_shows_without_another_key() {
+    if Command::new("tmux").arg("-V").output().is_err() {
+        eprintln!("tmux not found; skipping");
+        return;
+    }
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let socket = format!("ush-paste-test-{nanos}");
+    let hist = std::env::temp_dir().join(format!("ush-paste-test-hist-{nanos}"));
+    let shell = format!(
+        "env USH_HISTFILE={} {} --norc",
+        hist.display(),
+        env!("CARGO_BIN_EXE_ush"),
+    );
+    tmux(
+        &socket,
+        &["new-session", "-d", "-x", "100", "-y", "20", &shell],
+    )
+    .expect("tmux new-session");
+    let socket_path = tmux(&socket, &["display-message", "-p", "#{socket_path}"]);
+    let result = std::panic::catch_unwind(|| {
+        wait_for_pane(&socket, "unshell>");
+        // Plain, then bracketed (-p).
+        tmux(&socket, &["set-buffer", "foo bar baz"]).unwrap();
+        tmux(&socket, &["paste-buffer"]).unwrap();
+        let screen = wait_for_pane(&socket, "unshell> foo bar baz");
+        assert!(screen.contains("unshell> foo bar baz"), "{screen}");
+        tmux(&socket, &["set-buffer", " and more"]).unwrap();
+        tmux(&socket, &["paste-buffer", "-p"]).unwrap();
+        let screen = wait_for_pane(&socket, "foo bar baz and more");
+        assert!(screen.contains("foo bar baz and more"), "{screen}");
+    });
+    let _ = tmux(&socket, &["kill-server"]);
+    if let Some(path) = socket_path {
+        let _ = fs::remove_file(path.trim());
+    }
+    let _ = fs::remove_file(&hist);
+    if let Err(err) = result {
+        std::panic::resume_unwind(err);
+    }
+}
+
 /// Drives a real interactive ush in a private tmux server (tmux only provides
 /// the terminal): the control socket (`ush --ctl`) and the
 /// `unshell_after_command_input` hook it goes through. Skipped without tmux.

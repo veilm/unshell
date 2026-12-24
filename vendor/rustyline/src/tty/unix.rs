@@ -753,6 +753,12 @@ impl PosixRawReader {
 
     // timeout is used only with /dev/tty on MacOs
     fn select(&mut self, timeout: Option<PollTimeout>, single_esc_abort: bool) -> Result<Event> {
+        // unshell patch: input already read into our buffer (the rest of a
+        // paste, type-ahead) is invisible to `select`, which would block until
+        // the next key press. `poll` makes the same check.
+        if timeout.is_none() && !self.tty_in.buffer().is_empty() {
+            return self.next_key(single_esc_abort).map(Event::KeyPress);
+        }
         let tty_in = self.as_fd();
         let sig_pipe = self.tty_in.get_ref().sig_fd();
         let pipe_reader = if timeout.is_some() {
